@@ -94,6 +94,9 @@ class Service:
     port: int | None = None
     url: str | None = None
     stop_grace_ms: int = 6000
+    # Seconds to wait, cancellable, before Stop/Restart touch the process at
+    # all -- for services where being interrupted mid-task is worse than a delay.
+    stop_countdown_s: int = 0
     note: str = ""
 
     def resolved_env(self) -> dict[str, str]:

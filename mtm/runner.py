@@ -65,6 +65,7 @@ class _Reader(threading.Thread):
 class ServiceRunner(QObject):
     output = Signal(str)
     state_changed = Signal(str)
+    countdown = Signal(int)  # seconds left before a pending stop/restart; 0 = none
 
     def __init__(self, service: Service, parent=None):
         super().__init__(parent)
@@ -84,6 +85,12 @@ class ServiceRunner(QObject):
         self._poll = QTimer(self)
         self._poll.setInterval(1000)
         self._poll.timeout.connect(self._tick)
+
+        self.pending: str | None = None   # "stop" or "restart" while counting down
+        self.seconds_left = 0
+        self._countdown = QTimer(self)
+        self._countdown.setInterval(1000)
+        self._countdown.timeout.connect(self._countdown_tick)
 
         # Queued (emitted from the reader thread), so this runs on the GUI
         # thread and can safely write back to the pty.
@@ -220,6 +227,55 @@ class ServiceRunner(QObject):
         self._set_state(RUNNING)
         self._poll.start()
 
+    # --------------------------------------------------------------- countdown
+    def request_stop(self) -> None:
+        self._request("stop")
+
+    def request_restart(self) -> None:
+        self._request("restart")
+
+    def _request(self, action: str) -> None:
+        """Stop/Restart as the buttons ask for it: after the service's countdown.
+
+        The countdown sends nothing to the process -- not even Ctrl+C, which
+        would interrupt whatever it is in the middle of -- so cancelling it
+        leaves the service exactly as it was.
+        """
+        if self.pending:
+            return
+        delay = self.service.stop_countdown_s
+        if delay <= 0 or self.state != RUNNING:
+            (self.stop if action == "stop" else self.restart)()
+            return
+        self.pending, self.seconds_left = action, delay
+        self._note(f"{action} in {delay}s - press Cancel to keep it running.")
+        self.countdown.emit(delay)
+        self._countdown.start()
+
+    def cancel_pending(self) -> None:
+        if not self.pending:
+            return
+        self._note(f"{self.pending} cancelled - still running.")
+        self._clear_pending()
+
+    def _clear_pending(self) -> None:
+        self._countdown.stop()
+        self.pending, self.seconds_left = None, 0
+        self.countdown.emit(0)
+
+    def _countdown_tick(self) -> None:
+        if self.state != RUNNING:
+            # It exited on its own meanwhile; there is nothing left to stop.
+            self._clear_pending()
+            return
+        self.seconds_left -= 1
+        if self.seconds_left > 0:
+            self.countdown.emit(self.seconds_left)
+            return
+        action = self.pending
+        self._clear_pending()
+        (self.stop if action == "stop" else self.restart)()
+
     # -------------------------------------------------------------------- stop
     def stop(self) -> None:
         if self.state == ADOPTED:
@@ -345,6 +401,7 @@ class ServiceRunner(QObject):
 
     def shutdown(self) -> None:
         """Called when the app quits: take owned children down with us."""
+        self._countdown.stop()
         if self.state == ADOPTED or not self._pty:
             return
         try:

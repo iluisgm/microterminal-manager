@@ -134,6 +134,13 @@ terminated via a Windows job object. A service is only reported stopped once its
 port is actually free — a wrapper can exit while its child keeps the socket
 bound, and PID liveness alone would call that success.
 
+**Stop countdown.** A service can set `stop_countdown_s` (the dialog's *Stop
+countdown*; off by default). Stop and Restart then wait that many seconds
+before touching the process — not even the Ctrl+C is sent — and the Stop button
+turns into *Cancel stop (Ns)*; the tray menu offers the same cancel. It is for
+services where being interrupted mid-task is worse than a short delay. Quitting
+MTM and removing the service still stop it immediately.
+
 **Isolation.** Every stop is scoped to a specific PID and its job object. MTM
 never kills by image name, so unrelated `python.exe` or `node.exe` processes and
 any other terminals you have open are untouched.
@@ -153,7 +160,8 @@ can still edit it directly via **Manager → Edit services.json**:
   "env": {"KEY": "value"},
   "port": 1234,
   "url": "http://127.0.0.1:1234",
-  "stop_grace_ms": 6000
+  "stop_grace_ms": 6000,
+  "stop_countdown_s": 0
 }
 ```
 

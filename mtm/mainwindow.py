@@ -350,8 +350,8 @@ class MainWindow(QMainWindow):
         self.btn_clear = QPushButton("Clear")
 
         self.btn_start.clicked.connect(lambda: self._current_runner().start())
-        self.btn_stop.clicked.connect(lambda: self._current_runner().stop())
-        self.btn_restart.clicked.connect(lambda: self._current_runner().restart())
+        self.btn_stop.clicked.connect(self._stop_clicked)
+        self.btn_restart.clicked.connect(lambda: self._current_runner().request_restart())
         self.btn_open.clicked.connect(self._open_url)
         self.btn_clear.clicked.connect(self._clear_log)
         self.chk_autostart.toggled.connect(self._toggle_service_autostart)
@@ -431,6 +431,7 @@ class MainWindow(QMainWindow):
         runner = ServiceRunner(updated, self)
         runner.output.connect(lambda text, sid=updated.id: self.renderers[sid].feed(text))
         runner.state_changed.connect(lambda state, sid=updated.id: self._on_state(sid, state))
+        runner.countdown.connect(lambda secs, sid=updated.id: self._on_countdown(sid, secs))
         self.runners[updated.id] = runner
         self.rows[updated.id].name.setText(updated.name)
         self.rows[updated.id].update_state(rn.STOPPED)
@@ -548,12 +549,16 @@ class MainWindow(QMainWindow):
             start = QAction("Start", self)
             start.setEnabled(not runner.is_active())
             start.triggered.connect(lambda _=False, r=runner: r.start())
-            stop = QAction("Stop", self)
-            stop.setEnabled(runner.is_active())
-            stop.triggered.connect(lambda _=False, r=runner: r.stop())
+            if runner.pending:
+                stop = QAction(f"Cancel {runner.pending}", self)
+                stop.triggered.connect(lambda _=False, r=runner: r.cancel_pending())
+            else:
+                stop = QAction("Stop", self)
+                stop.setEnabled(runner.is_active())
+                stop.triggered.connect(lambda _=False, r=runner: r.request_stop())
             restart = QAction("Restart", self)
-            restart.setEnabled(runner.state != rn.ADOPTED)
-            restart.triggered.connect(lambda _=False, r=runner: r.restart())
+            restart.setEnabled(runner.state != rn.ADOPTED and not runner.pending)
+            restart.triggered.connect(lambda _=False, r=runner: r.request_restart())
             sub.addActions([start, stop, restart])
 
         self.tray_menu.addSeparator()
@@ -589,6 +594,7 @@ class MainWindow(QMainWindow):
         runner = ServiceRunner(service, self)
         runner.output.connect(lambda text, sid=service.id: self.renderers[sid].feed(text))
         runner.state_changed.connect(lambda state, sid=service.id: self._on_state(sid, state))
+        runner.countdown.connect(lambda secs, sid=service.id: self._on_countdown(sid, secs))
         self.runners[service.id] = runner
 
     def _start_autostart_services(self) -> None:
@@ -620,12 +626,17 @@ class MainWindow(QMainWindow):
         self.hint.setText(service.note or "")
         self._sync_buttons()
 
+    def _row_detail(self, runner: ServiceRunner) -> str:
+        if runner.pending:
+            return f"{runner.pending} in {runner.seconds_left}s"
+        detail = runner.uptime()
+        if runner.state in (rn.RUNNING, rn.ADOPTED) and runner.pid:
+            detail = f"PID {runner.pid}" + (f" · {detail}" if detail else "")
+        return detail
+
     def _on_state(self, service_id: str, state: str) -> None:
         runner = self.runners[service_id]
-        detail = runner.uptime()
-        if state in (rn.RUNNING, rn.ADOPTED) and runner.pid:
-            detail = f"PID {runner.pid}" + (f" · {detail}" if detail else "")
-        self.rows[service_id].update_state(state, detail)
+        self.rows[service_id].update_state(state, self._row_detail(runner))
         self._rebuild_tray_menu()
         if self._current_service() and service_id == self._current_service().id:
             self._sync_buttons()
@@ -636,13 +647,30 @@ class MainWindow(QMainWindow):
     def _refresh_rows(self) -> None:
         for service_id, runner in self.runners.items():
             if runner.state in (rn.RUNNING, rn.ADOPTED):
-                detail = f"PID {runner.pid} · {runner.uptime()}" if runner.pid else runner.uptime()
-                self.rows[service_id].update_state(runner.state, detail)
+                self.rows[service_id].update_state(runner.state, self._row_detail(runner))
+
+    def _on_countdown(self, service_id: str, seconds: int) -> None:
+        runner = self.runners[service_id]
+        self.rows[service_id].update_state(runner.state, self._row_detail(runner))
+        if seconds in (0, runner.service.stop_countdown_s):  # began or ended
+            self._rebuild_tray_menu()
+        if self._current_service() and service_id == self._current_service().id:
+            self._sync_buttons()
+
+    def _stop_clicked(self) -> None:
+        runner = self._current_runner()
+        runner.cancel_pending() if runner.pending else runner.request_stop()
 
     def _sync_buttons(self) -> None:
         runner = self._current_runner()
         active = runner.is_active()
         self.btn_start.setEnabled(not active)
+        if runner.pending:
+            self.btn_stop.setText(f"Cancel {runner.pending} ({runner.seconds_left}s)")
+            self.btn_stop.setEnabled(True)
+            self.btn_restart.setEnabled(False)
+            return
+        self.btn_stop.setText("Stop")
         self.btn_stop.setEnabled(active and runner.state != rn.ADOPTED)
         self.btn_restart.setEnabled(runner.state != rn.ADOPTED)
 

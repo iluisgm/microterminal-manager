@@ -78,6 +78,16 @@ class ServiceDialog(QDialog):
         self.grace.setSuffix(" s")
         self.grace.setValue(int((service.stop_grace_ms if service else 6000) / 1000))
 
+        self.countdown = QSpinBox()
+        self.countdown.setRange(0, 300)
+        self.countdown.setSuffix(" s")
+        self.countdown.setSpecialValueText("off")
+        self.countdown.setToolTip(
+            "Wait this long, with a Cancel button, before Stop or Restart does anything.\n"
+            "Quitting MicroTerminal or removing the service does not wait."
+        )
+        self.countdown.setValue(service.stop_countdown_s if service else 0)
+
         self.note = QLineEdit(service.note if service else "")
         self.note.setPlaceholderText("optional reminder shown above the log")
 
@@ -88,6 +98,7 @@ class ServiceDialog(QDialog):
         form.addRow("URL", self.url)
         form.addRow("Environment", self.env)
         form.addRow("Stop grace", self.grace)
+        form.addRow("Stop countdown", self.countdown)
         form.addRow("Note", self.note)
         form.addRow("", self.autostart)
 
@@ -200,6 +211,7 @@ class ServiceDialog(QDialog):
             port=int(port_text) if port_text else None,
             url=self.url.text().strip() or None,
             stop_grace_ms=self.grace.value() * 1000,
+            stop_countdown_s=self.countdown.value(),
             note=self.note.text().strip(),
         )
 
